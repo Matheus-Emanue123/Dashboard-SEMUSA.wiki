@@ -6,7 +6,7 @@ Como funciona o login do Dashboard SEMUSA, como rodar para testar e o que ainda 
 
 O login é feito pelo Supabase Auth, com e-mail e senha. O frontend fala direto com o Supabase para autenticar e guarda a sessão. O backend (NestJS) não faz login: ele só confere o token JWT que o Supabase emitiu e lê dele o papel (role) do usuário.
 
-Não existe cadastro pela tela. As contas são criadas por quem administra o projeto no Supabase.
+Não existe cadastro pela tela, e o cadastro público está desligado no Supabase. As contas são criadas por quem administra o projeto, e a role fica presa à conta: quem faz login não escolhe nem consegue mudar a própria role.
 
 ## Papéis
 
@@ -37,7 +37,8 @@ Frontend (`frontend/src`):
 | Arquivo | O que faz |
 | --- | --- |
 | `services/supabaseClient.js` | Cria o cliente do Supabase a partir das variáveis `VITE_*` |
-| `contexts/AuthContext.jsx` | Guarda a sessão e expõe `useAuth()` com `user`, `session`, `role`, `token`, `loading`, `login` e `logout` |
+| `services/api.js` | `apiFetch`, chamada à API do backend já com o token |
+| `contexts/AuthContext.jsx` | Guarda a sessão e expõe `useAuth()` com `user`, `session`, `role`, `token`, `loading`, `login`, `logout` e `hasRole` |
 | `pages/Login/Login.jsx` e `Login.css` | Tela de login |
 | `App.jsx` | Decide entre a tela de login e o painel |
 | `components/Sidebar/sidebar.jsx` | Bloco do usuário logado e botão Sair |
@@ -47,9 +48,10 @@ Backend (`backend/src/auth`):
 | Arquivo | O que faz |
 | --- | --- |
 | `jwt.strategy.ts` | Valida o token com a chave pública do projeto (JWKS) e monta o usuário da requisição (`userId`, `email`, `role`, `metadata`) |
-| `jwt-auth.guard.ts` | Guard que exige um token válido |
-| `roles.decorator.ts` | `@Roles('ADMIN', 'GESTOR')` marca quais roles podem usar a rota |
-| `roles.guard.ts` | Compara a role do usuário com as exigidas por `@Roles` |
+| `jwt-auth.guard.ts` | Guard global que exige um token válido, exceto em rotas com `@Public()` |
+| `roles.decorator.ts` | Lista das roles e `@Roles('ADMIN', 'GESTOR')`, que marca quais roles podem usar a rota |
+| `public.decorator.ts` | `@Public()` libera a rota sem login |
+| `roles.guard.ts` | Guard global que compara a role do usuário com as exigidas por `@Roles` |
 | `current-user.decorator.ts` | `@CurrentUser()` entrega o usuário no handler |
 | `auth.controller.ts` | `GET /api/auth/me`, devolve o usuário do token |
 
@@ -78,7 +80,7 @@ A migration já foi aplicada no projeto do Supabase. Usuários que existiam ante
 
 O projeto no Supabase assina os tokens com ES256 (chave assimétrica). O backend busca a chave pública em `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, guarda em cache e confere assinatura, emissor (`<SUPABASE_URL>/auth/v1`), audiência (`authenticated`) e validade. Não há segredo de JWT no `.env`.
 
-Todas as rotas do `DashboardController` usam o `JwtAuthGuard`, então a API inteira responde `401` sem token.
+O `JwtAuthGuard` é global, então a API inteira responde `401` sem token.
 
 ## Variáveis de ambiente
 
@@ -90,6 +92,7 @@ Um único `.env` na raiz do repositório serve aos dois lados (copie do `.env.ex
 | `SUPABASE_KEY` | backend | Project Settings > API Keys (chave secreta) |
 | `VITE_SUPABASE_URL` | frontend | mesma URL do backend |
 | `VITE_SUPABASE_ANON_KEY` | frontend | Project Settings > API Keys (chave pública) |
+| `VITE_API_BASE_URL` | frontend | endereço do backend, opcional em desenvolvimento |
 
 A URL pode ser colada com ou sem `/rest/v1` no final.
 
@@ -161,24 +164,57 @@ As duas tabelas precisam ser atualizadas: a primeira é a que vale para o token,
 
 ## Proteger uma rota no backend
 
+Os dois guards são globais (registrados no `AuthModule`). Toda rota nova já nasce exigindo login, sem precisar anotar nada.
+
+Para restringir por role:
+
 ```ts
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('ADMIN', 'GESTOR')
-@Get('relatorio')
-relatorio(@CurrentUser() user) {
+@Roles('ADMIN')
+@Post('usuarios')
+criar(@CurrentUser() user) {
   // user.userId, user.email, user.role
 }
 ```
 
-Só `JwtAuthGuard` exige estar logado. Com `RolesGuard` e `@Roles`, exige também uma das roles listadas. O módulo que usar os guards precisa importar o `AuthModule`.
+Quem está logado mas não tem uma das roles listadas recebe `403`. `@Roles` também pode ir na classe do controller, valendo para todas as rotas dele.
+
+Para liberar uma rota sem login (um health check, por exemplo):
+
+```ts
+@Public()
+@Get('status')
+```
+
+A role vem só do `app_metadata` do token. O `user_metadata` é ignorado, porque o próprio usuário consegue alterá-lo. Token sem role, ou com role desconhecida, vale como `VISUALIZADOR_UNIDADE`.
+
+## Usar no frontend
+
+Chamadas à API passam por `apiFetch`, que já manda o token da sessão:
+
+```js
+import { apiFetch } from '../services/api';
+
+const linhas = await apiFetch('/linhas-cuidado');
+```
+
+O endereço da API vem de `VITE_API_BASE_URL` (padrão `http://localhost:3000/api`).
+
+Para mostrar ou esconder algo por role:
+
+```jsx
+const { hasRole } = useAuth();
+
+{hasRole('ADMIN') && <BotaoGerenciarUsuarios />}
+```
+
+Esconder no frontend é só conveniência de interface. Quem barra de verdade é o `@Roles` no backend.
 
 ## Pendências
 
-- As rotas de dados exigem login, mas ainda não restringem por role: qualquer usuário autenticado lê tudo.
-- O frontend ainda não envia o token para a API, porque as telas ainda não consomem o backend. Quando passarem a consumir, usar o `token` do `useAuth()` no cabeçalho.
+- As rotas de leitura de indicadores exigem login, mas nenhuma usa `@Roles` ainda: qualquer usuário autenticado lê tudo. As restrições entram junto com as rotas de gestão de usuários e de importação de dados.
+- As telas ainda leem dados fixos do próprio frontend. Quando passarem a consumir o backend, usar o `apiFetch`.
 - Nenhuma tela esconde ou bloqueia conteúdo por role.
 - `unidade_saude` não é preenchida e não há filtro por unidade para o `VISUALIZADOR_UNIDADE`.
 - RLS só existe em `perfis`. As tabelas de indicadores não têm política.
 - Não há recuperação de senha pela tela, nem tela de gestão de usuários para o `ADMIN`.
 - Não há registro de auditoria de acessos.
-- O cadastro público precisa estar desligado no Supabase (Authentication > Sign In / Providers). Conferir antes de usar com dados reais.
