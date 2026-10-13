@@ -55,7 +55,7 @@ Backend (`backend/src/auth`):
 | `current-user.decorator.ts` | `@CurrentUser()` entrega o usuário no handler |
 | `auth.controller.ts` | `GET /api/auth/me`, devolve o usuário do token |
 
-Banco: `database/migrations/001_create_perfis_and_auth_triggers.sql`.
+Banco: `database/migrations/001_create_perfis_and_auth_triggers.sql` e `002_enable_rls_all_tables.sql`.
 
 ## Banco de dados
 
@@ -74,7 +74,11 @@ A tabela tem RLS ligado, com uma única política: o usuário logado lê somente
 
 O trigger `on_auth_user_created` roda a cada usuário novo em `auth.users`. Ele cria a linha em `perfis` e grava a role no `app_metadata` do usuário, que é de onde ela vai parar dentro do JWT. O `app_metadata` não pode ser alterado pelo próprio usuário, por isso a role fica lá e não no `user_metadata`.
 
-A migration já foi aplicada no projeto do Supabase. Usuários que existiam antes dela não ganharam linha em `perfis`.
+A migration `002_enable_rls_all_tables.sql` liga RLS em todas as tabelas do schema `public`, sem criar política de leitura. O efeito é que a chave pública (a que vai no frontend) não lê nem escreve em nenhuma tabela de indicadores, com ou sem login. Só o backend acessa os dados, porque usa a chave secreta, que ignora RLS. Quem decide o que cada role pode ver é o backend.
+
+Tabela nova criada depois dessa migration precisa ter o RLS ligado também (`alter table public.nome enable row level security;`), senão fica aberta para a chave pública.
+
+As duas migrations já foram aplicadas no projeto do Supabase. Usuários que existiam antes da primeira não ganharam linha em `perfis`.
 
 ## Validação do token
 
@@ -215,6 +219,6 @@ Esconder no frontend é só conveniência de interface. Quem barra de verdade é
 - As telas ainda leem dados fixos do próprio frontend. Quando passarem a consumir o backend, usar o `apiFetch`.
 - Nenhuma tela esconde ou bloqueia conteúdo por role.
 - `unidade_saude` não é preenchida e não há filtro por unidade para o `VISUALIZADOR_UNIDADE`.
-- RLS só existe em `perfis`. As tabelas de indicadores não têm política.
+- O RLS bloqueia todo acesso direto ao banco, mas não há política por unidade. Se algum dia o frontend for ler o banco direto, será preciso criar políticas de leitura.
 - Não há recuperação de senha pela tela, nem tela de gestão de usuários para o `ADMIN`.
 - Não há registro de auditoria de acessos.
