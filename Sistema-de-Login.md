@@ -96,6 +96,7 @@ Um único `.env` na raiz do repositório serve aos dois lados (copie do `.env.ex
 | --- | --- | --- |
 | `SUPABASE_URL` | backend | Project Settings > Data API |
 | `SUPABASE_KEY` | backend | Project Settings > API Keys (chave secreta) |
+| `CORS_ORIGIN` | backend | endereço do frontend em produção; vazio em desenvolvimento |
 | `VITE_SUPABASE_URL` | frontend | mesma URL do backend |
 | `VITE_SUPABASE_ANON_KEY` | frontend | Project Settings > API Keys (chave pública) |
 | `VITE_API_BASE_URL` | frontend | endereço do backend, opcional em desenvolvimento |
@@ -237,6 +238,13 @@ limit 50;
 Os logins em si (entrada, saída, senha errada) são registrados pelo próprio Supabase, em Authentication > Logs.
 
 A tabela guarda e-mail e IP, que são dados pessoais. Ainda não há prazo de retenção definido.
+
+## Outras proteções do backend
+
+- Cabeçalhos de segurança com `helmet`.
+- Limite de 100 requisições por minuto por IP. Acima disso a API responde `429`.
+- CORS: em produção (`NODE_ENV=production`) só os endereços listados em `CORS_ORIGIN`, separados por vírgula, podem chamar a API. Em desenvolvimento, sem a variável, qualquer origem é aceita.
+- Erros do banco não são repassados: o cliente recebe só `500 Internal server error`, e o detalhe fica no log do backend.
 
 ## Pendências
 
