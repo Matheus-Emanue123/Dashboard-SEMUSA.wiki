@@ -28,7 +28,7 @@ Por enquanto a role aparece na sidebar e está disponível para o backend, mas n
 3. A tela chama `supabase.auth.signInWithPassword`. Se der certo, o Supabase devolve a sessão com o `access_token`.
 4. O `AuthContext` atualiza `session`, `user`, `role` e `token`, e o painel aparece.
 5. Na sidebar ficam o e-mail, a role e o botão Sair, que chama `supabase.auth.signOut`.
-6. Uma chamada à API que exija login precisa mandar `Authorization: Bearer <access_token>`. O backend valida a assinatura e a validade do token.
+6. Toda chamada à API precisa mandar `Authorization: Bearer <access_token>`. O backend valida a assinatura, o emissor e a validade do token.
 
 ## Onde está cada coisa
 
@@ -46,7 +46,7 @@ Backend (`backend/src/auth`):
 
 | Arquivo | O que faz |
 | --- | --- |
-| `jwt.strategy.ts` | Valida o token com o `SUPABASE_JWT_SECRET` e monta o usuário da requisição (`userId`, `email`, `role`, `metadata`) |
+| `jwt.strategy.ts` | Valida o token com a chave pública do projeto (JWKS) e monta o usuário da requisição (`userId`, `email`, `role`, `metadata`) |
 | `jwt-auth.guard.ts` | Guard que exige um token válido |
 | `roles.decorator.ts` | `@Roles('ADMIN', 'GESTOR')` marca quais roles podem usar a rota |
 | `roles.guard.ts` | Compara a role do usuário com as exigidas por `@Roles` |
@@ -74,6 +74,12 @@ O trigger `on_auth_user_created` roda a cada usuário novo em `auth.users`. Ele 
 
 A migration já foi aplicada no projeto do Supabase. Usuários que existiam antes dela não ganharam linha em `perfis`.
 
+## Validação do token
+
+O projeto no Supabase assina os tokens com ES256 (chave assimétrica). O backend busca a chave pública em `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, guarda em cache e confere assinatura, emissor (`<SUPABASE_URL>/auth/v1`), audiência (`authenticated`) e validade. Não há segredo de JWT no `.env`.
+
+Todas as rotas do `DashboardController` usam o `JwtAuthGuard`, então a API inteira responde `401` sem token.
+
 ## Variáveis de ambiente
 
 Um único `.env` na raiz do repositório serve aos dois lados (copie do `.env.example`). O backend lê `../.env` e o Vite usa `envDir: '../'`.
@@ -82,7 +88,6 @@ Um único `.env` na raiz do repositório serve aos dois lados (copie do `.env.ex
 | --- | --- | --- |
 | `SUPABASE_URL` | backend | Project Settings > Data API |
 | `SUPABASE_KEY` | backend | Project Settings > API Keys (chave secreta) |
-| `SUPABASE_JWT_SECRET` | backend | Project Settings > JWT Keys |
 | `VITE_SUPABASE_URL` | frontend | mesma URL do backend |
 | `VITE_SUPABASE_ANON_KEY` | frontend | Project Settings > API Keys (chave pública) |
 
@@ -169,8 +174,8 @@ Só `JwtAuthGuard` exige estar logado. Com `RolesGuard` e `@Roles`, exige també
 
 ## Pendências
 
-- As rotas de dados da API (`/api/linhas-cuidado`, `/api/cobertura-mensal` e as demais do `DashboardController`) ainda respondem sem token. Só `/api/auth/me` está protegida.
-- O frontend ainda não envia o token para a API, porque as telas ainda não consomem o backend.
+- As rotas de dados exigem login, mas ainda não restringem por role: qualquer usuário autenticado lê tudo.
+- O frontend ainda não envia o token para a API, porque as telas ainda não consomem o backend. Quando passarem a consumir, usar o `token` do `useAuth()` no cabeçalho.
 - Nenhuma tela esconde ou bloqueia conteúdo por role.
 - `unidade_saude` não é preenchida e não há filtro por unidade para o `VISUALIZADOR_UNIDADE`.
 - RLS só existe em `perfis`. As tabelas de indicadores não têm política.
