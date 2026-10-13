@@ -1,0 +1,179 @@
+# Sistema de Login
+
+Como funciona o login do Dashboard SEMUSA, como rodar para testar e o que ainda falta. Refere-se às issues #46 e #47 e ao código da branch `cybersecurity`.
+
+## Resumo
+
+O login é feito pelo Supabase Auth, com e-mail e senha. O frontend fala direto com o Supabase para autenticar e guarda a sessão. O backend (NestJS) não faz login: ele só confere o token JWT que o Supabase emitiu e lê dele o papel (role) do usuário.
+
+Não existe cadastro pela tela. As contas são criadas por quem administra o projeto no Supabase.
+
+## Papéis
+
+| Role | Para quem |
+| --- | --- |
+| `ADMIN` | TI / administração do sistema |
+| `GESTOR` | Secretaria e coordenações |
+| `OPERADOR` | Quem alimenta os dados |
+| `VISUALIZADOR_UNIDADE` | Coordenação de UBS, só a própria unidade |
+
+Quem não tem role definida entra como `VISUALIZADOR_UNIDADE`.
+
+Por enquanto a role aparece na sidebar e está disponível para o backend, mas nenhuma tela ou rota muda de comportamento por causa dela (ver [Pendências](#pendências)).
+
+## Fluxo
+
+1. O usuário abre o painel. O `AuthContext` pergunta ao Supabase se já existe sessão.
+2. Sem sessão, o `App.jsx` mostra a tela de login no lugar do painel.
+3. A tela chama `supabase.auth.signInWithPassword`. Se der certo, o Supabase devolve a sessão com o `access_token`.
+4. O `AuthContext` atualiza `session`, `user`, `role` e `token`, e o painel aparece.
+5. Na sidebar ficam o e-mail, a role e o botão Sair, que chama `supabase.auth.signOut`.
+6. Uma chamada à API que exija login precisa mandar `Authorization: Bearer <access_token>`. O backend valida a assinatura e a validade do token.
+
+## Onde está cada coisa
+
+Frontend (`frontend/src`):
+
+| Arquivo | O que faz |
+| --- | --- |
+| `services/supabaseClient.js` | Cria o cliente do Supabase a partir das variáveis `VITE_*` |
+| `contexts/AuthContext.jsx` | Guarda a sessão e expõe `useAuth()` com `user`, `session`, `role`, `token`, `loading`, `login` e `logout` |
+| `pages/Login/Login.jsx` e `Login.css` | Tela de login |
+| `App.jsx` | Decide entre a tela de login e o painel |
+| `components/Sidebar/sidebar.jsx` | Bloco do usuário logado e botão Sair |
+
+Backend (`backend/src/auth`):
+
+| Arquivo | O que faz |
+| --- | --- |
+| `jwt.strategy.ts` | Valida o token com o `SUPABASE_JWT_SECRET` e monta o usuário da requisição (`userId`, `email`, `role`, `metadata`) |
+| `jwt-auth.guard.ts` | Guard que exige um token válido |
+| `roles.decorator.ts` | `@Roles('ADMIN', 'GESTOR')` marca quais roles podem usar a rota |
+| `roles.guard.ts` | Compara a role do usuário com as exigidas por `@Roles` |
+| `current-user.decorator.ts` | `@CurrentUser()` entrega o usuário no handler |
+| `auth.controller.ts` | `GET /api/auth/me`, devolve o usuário do token |
+
+Banco: `database/migrations/001_create_perfis_and_auth_triggers.sql`.
+
+## Banco de dados
+
+A migration cria a tabela `public.perfis`:
+
+| Coluna | Tipo | Observação |
+| --- | --- | --- |
+| `id` | uuid | Mesmo id de `auth.users`, apaga em cascata |
+| `nome` | text | Vem do `user_metadata.nome` ou da parte do e-mail antes do @ |
+| `email` | text | |
+| `role` | text | Uma das quatro roles, padrão `VISUALIZADOR_UNIDADE` |
+| `unidade_saude` | text | Ainda não é preenchida |
+| `criado_em` | timestamptz | |
+
+A tabela tem RLS ligado, com uma única política: o usuário logado lê somente o próprio perfil.
+
+O trigger `on_auth_user_created` roda a cada usuário novo em `auth.users`. Ele cria a linha em `perfis` e grava a role no `app_metadata` do usuário, que é de onde ela vai parar dentro do JWT. O `app_metadata` não pode ser alterado pelo próprio usuário, por isso a role fica lá e não no `user_metadata`.
+
+A migration já foi aplicada no projeto do Supabase. Usuários que existiam antes dela não ganharam linha em `perfis`.
+
+## Variáveis de ambiente
+
+Um único `.env` na raiz do repositório serve aos dois lados (copie do `.env.example`). O backend lê `../.env` e o Vite usa `envDir: '../'`.
+
+| Variável | Usada por | Onde achar no Supabase |
+| --- | --- | --- |
+| `SUPABASE_URL` | backend | Project Settings > Data API |
+| `SUPABASE_KEY` | backend | Project Settings > API Keys (chave secreta) |
+| `SUPABASE_JWT_SECRET` | backend | Project Settings > JWT Keys |
+| `VITE_SUPABASE_URL` | frontend | mesma URL do backend |
+| `VITE_SUPABASE_ANON_KEY` | frontend | Project Settings > API Keys (chave pública) |
+
+A URL pode ser colada com ou sem `/rest/v1` no final.
+
+Tudo que começa com `VITE_` vai para o JavaScript do navegador. Nunca coloque a chave secreta nem o JWT secret numa variável `VITE_`.
+
+## Como rodar e testar
+
+Precisa do `.env` preenchido e de uma conta criada no Supabase.
+
+Backend:
+
+```bash
+cd backend
+npm install
+npm run start:dev
+```
+
+Sobe em `http://localhost:3000/api`.
+
+Frontend, em outro terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Sobe em `http://localhost:5173`. Se a porta estiver ocupada, o Vite avisa no terminal qual usou.
+
+O que conferir:
+
+1. Abrir o endereço do frontend deve mostrar a tela de login, não o painel.
+2. Senha errada mostra "E-mail ou senha incorretos".
+3. Com a senha certa o painel abre, e a sidebar mostra o e-mail e a role.
+4. Recarregar a página mantém o login.
+5. Sair volta para a tela de login.
+
+Para testar o backend:
+
+```bash
+curl -i http://localhost:3000/api/auth/me
+```
+
+Sem token a resposta é `401`. Com token:
+
+```bash
+curl -H "Authorization: Bearer SEU_TOKEN" http://localhost:3000/api/auth/me
+```
+
+O token é o `access_token` da sessão. No navegador logado, ele fica no Local Storage, na chave que começa com `sb-` e termina com `-auth-token`.
+
+## Criar usuário e definir a role
+
+No painel do Supabase: Authentication > Users > Add user, com e-mail e senha. O trigger cria o perfil como `VISUALIZADOR_UNIDADE`.
+
+Para mudar a role, no SQL Editor:
+
+```sql
+update auth.users
+set raw_app_meta_data = raw_app_meta_data || '{"role": "GESTOR"}'
+where email = 'pessoa@exemplo.com';
+
+update public.perfis
+set role = 'GESTOR'
+where email = 'pessoa@exemplo.com';
+```
+
+As duas tabelas precisam ser atualizadas: a primeira é a que vale para o token, a segunda é o cadastro. A pessoa tem que sair e entrar de novo para receber um token com a role nova.
+
+## Proteger uma rota no backend
+
+```ts
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN', 'GESTOR')
+@Get('relatorio')
+relatorio(@CurrentUser() user) {
+  // user.userId, user.email, user.role
+}
+```
+
+Só `JwtAuthGuard` exige estar logado. Com `RolesGuard` e `@Roles`, exige também uma das roles listadas. O módulo que usar os guards precisa importar o `AuthModule`.
+
+## Pendências
+
+- As rotas de dados da API (`/api/linhas-cuidado`, `/api/cobertura-mensal` e as demais do `DashboardController`) ainda respondem sem token. Só `/api/auth/me` está protegida.
+- O frontend ainda não envia o token para a API, porque as telas ainda não consomem o backend.
+- Nenhuma tela esconde ou bloqueia conteúdo por role.
+- `unidade_saude` não é preenchida e não há filtro por unidade para o `VISUALIZADOR_UNIDADE`.
+- RLS só existe em `perfis`. As tabelas de indicadores não têm política.
+- Não há recuperação de senha pela tela, nem tela de gestão de usuários para o `ADMIN`.
+- Não há registro de auditoria de acessos.
+- O cadastro público precisa estar desligado no Supabase (Authentication > Sign In / Providers). Conferir antes de usar com dados reais.

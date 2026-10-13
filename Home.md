@@ -7,6 +7,7 @@ Bem-vindo à documentação oficial e Wiki do **Dashboard SEMUSA** (Secretaria M
 ## 📚 Documentações Disponíveis
 
 - 🛡️ **[[Estudo e Guia OWASP Top 10|Estudo-OWASP-Top-10]]**: Análise técnica das 10 principais vulnerabilidades web aplicadas ao contexto do Dashboard SEMUSA, diretrizes de mitigação, alinhamento com a LGPD na saúde pública e checklist prático para os desenvolvedores.
+- **[[Sistema de Login|Sistema-de-Login]]**: Como o login funciona (Supabase Auth + NestJS), papéis, banco, variáveis de ambiente, como rodar e testar, e o que ainda falta.
 
 ---
 
