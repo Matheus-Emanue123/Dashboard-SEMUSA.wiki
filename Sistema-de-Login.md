@@ -38,7 +38,7 @@ Frontend (`frontend/src`):
 | --- | --- |
 | `services/supabaseClient.js` | Cria o cliente do Supabase a partir das variáveis `VITE_*` |
 | `services/api.js` | `apiFetch`, chamada à API do backend já com o token |
-| `contexts/AuthContext.jsx` | Guarda a sessão e expõe `useAuth()` com `user`, `session`, `role`, `token`, `loading`, `login`, `logout` e `hasRole` |
+| `contexts/AuthContext.jsx` | Guarda a sessão e expõe `useAuth()` com `user`, `session`, `role`, `unidade`, `token`, `loading`, `login`, `logout` e `hasRole` |
 | `pages/Login/Login.jsx` e `Login.css` | Tela de login |
 | `App.jsx` | Decide entre a tela de login e o painel |
 | `components/Sidebar/sidebar.jsx` | Bloco do usuário logado e botão Sair |
@@ -47,7 +47,7 @@ Backend (`backend/src/auth`):
 
 | Arquivo | O que faz |
 | --- | --- |
-| `jwt.strategy.ts` | Valida o token com a chave pública do projeto (JWKS) e monta o usuário da requisição (`userId`, `email`, `role`, `metadata`) |
+| `jwt.strategy.ts` | Valida o token com a chave pública do projeto (JWKS) e monta o usuário da requisição (`userId`, `email`, `role`, `unidade`, `metadata`) |
 | `jwt-auth.guard.ts` | Guard global que exige um token válido, exceto em rotas com `@Public()` |
 | `roles.decorator.ts` | Lista das roles e `@Roles('ADMIN', 'GESTOR')`, que marca quais roles podem usar a rota |
 | `public.decorator.ts` | `@Public()` libera a rota sem login |
@@ -55,7 +55,7 @@ Backend (`backend/src/auth`):
 | `current-user.decorator.ts` | `@CurrentUser()` entrega o usuário no handler |
 | `auth.controller.ts` | `GET /api/auth/me`, devolve o usuário do token |
 
-Banco: `database/migrations/001_create_perfis_and_auth_triggers.sql` e `002_enable_rls_all_tables.sql`.
+Banco: as migrations em `database/migrations/`.
 
 ## Banco de dados
 
@@ -67,7 +67,7 @@ A migration cria a tabela `public.perfis`:
 | `nome` | text | Vem do `user_metadata.nome` ou da parte do e-mail antes do @ |
 | `email` | text | |
 | `role` | text | Uma das quatro roles, padrão `VISUALIZADOR_UNIDADE` |
-| `unidade_saude` | text | Ainda não é preenchida |
+| `unidade_saude` | text | Preenchida à mão pelo administrador, vai para o token |
 | `criado_em` | timestamptz | |
 
 A tabela tem RLS ligado, com uma única política: o usuário logado lê somente o próprio perfil.
@@ -78,7 +78,9 @@ A migration `002_enable_rls_all_tables.sql` liga RLS em todas as tabelas do sche
 
 Tabela nova criada depois dessa migration precisa ter o RLS ligado também (`alter table public.nome enable row level security;`), senão fica aberta para a chave pública.
 
-As duas migrations já foram aplicadas no projeto do Supabase. Usuários que existiam antes da primeira não ganharam linha em `perfis`.
+A migration `003_sync_perfil_to_jwt.sql` faz de `perfis` a fonte da role e da unidade: o trigger `on_perfil_changed` copia as duas para o `app_metadata` sempre que mudam. No backend a unidade chega em `user.unidade` e no frontend em `useAuth().unidade` (`null` para quem não tem unidade).
+
+As três migrations já foram aplicadas no projeto do Supabase. Usuários que existiam antes da primeira não ganharam linha em `perfis`.
 
 ## Validação do token
 
@@ -152,19 +154,15 @@ O token é o `access_token` da sessão. No navegador logado, ele fica no Local S
 
 No painel do Supabase: Authentication > Users > Add user, com e-mail e senha. O trigger cria o perfil como `VISUALIZADOR_UNIDADE`.
 
-Para mudar a role, no SQL Editor:
+Para mudar a role ou a unidade, no SQL Editor:
 
 ```sql
-update auth.users
-set raw_app_meta_data = raw_app_meta_data || '{"role": "GESTOR"}'
-where email = 'pessoa@exemplo.com';
-
 update public.perfis
-set role = 'GESTOR'
+set role = 'GESTOR', unidade_saude = 'UBS Centro'
 where email = 'pessoa@exemplo.com';
 ```
 
-As duas tabelas precisam ser atualizadas: a primeira é a que vale para o token, a segunda é o cadastro. A pessoa tem que sair e entrar de novo para receber um token com a role nova.
+Basta mexer em `perfis`. Um trigger copia a role e a unidade para o `app_metadata` da conta, que é o que vai no token. A pessoa tem que sair e entrar de novo para receber um token com os dados novos.
 
 ## Proteger uma rota no backend
 
@@ -218,7 +216,7 @@ Esconder no frontend é só conveniência de interface. Quem barra de verdade é
 - As rotas de leitura de indicadores exigem login, mas nenhuma usa `@Roles` ainda: qualquer usuário autenticado lê tudo. As restrições entram junto com as rotas de gestão de usuários e de importação de dados.
 - As telas ainda leem dados fixos do próprio frontend. Quando passarem a consumir o backend, usar o `apiFetch`.
 - Nenhuma tela esconde ou bloqueia conteúdo por role.
-- `unidade_saude` não é preenchida e não há filtro por unidade para o `VISUALIZADOR_UNIDADE`.
+- Não há filtro por unidade para o `VISUALIZADOR_UNIDADE`. A unidade já chega no token, mas os indicadores no banco são municipais, sem coluna de unidade. Depende de a carga de dados passar a vir separada por UBS.
 - O RLS bloqueia todo acesso direto ao banco, mas não há política por unidade. Se algum dia o frontend for ler o banco direto, será preciso criar políticas de leitura.
 - Não há recuperação de senha pela tela, nem tela de gestão de usuários para o `ADMIN`.
 - Não há registro de auditoria de acessos.
