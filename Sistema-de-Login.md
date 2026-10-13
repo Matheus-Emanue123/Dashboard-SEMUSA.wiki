@@ -80,7 +80,7 @@ Tabela nova criada depois dessa migration precisa ter o RLS ligado também (`alt
 
 A migration `003_sync_perfil_to_jwt.sql` faz de `perfis` a fonte da role e da unidade: o trigger `on_perfil_changed` copia as duas para o `app_metadata` sempre que mudam. No backend a unidade chega em `user.unidade` e no frontend em `useAuth().unidade` (`null` para quem não tem unidade).
 
-As três migrations já foram aplicadas no projeto do Supabase. Usuários que existiam antes da primeira não ganharam linha em `perfis`.
+As quatro migrations já foram aplicadas no projeto do Supabase. Usuários que existiam antes da primeira não ganharam linha em `perfis`.
 
 ## Validação do token
 
@@ -211,6 +211,33 @@ const { hasRole } = useAuth();
 
 Esconder no frontend é só conveniência de interface. Quem barra de verdade é o `@Roles` no backend.
 
+## Auditoria de acessos
+
+Toda requisição à API é registrada na tabela `public.auditoria_acessos` (migration `004_create_auditoria_acessos.sql`), pelo `AuditMiddleware` em `backend/src/audit`.
+
+| Coluna | Conteúdo |
+| --- | --- |
+| `criado_em` | Data e hora |
+| `user_id`, `email`, `role` | Quem chamou; vazios quando a chamada veio sem login válido |
+| `metodo`, `rota` | O que foi chamado, sem os parâmetros da URL |
+| `status` | Resposta: 200, 401 (sem login), 403 (sem permissão) etc. |
+| `ip` | Endereço de origem |
+
+O registro é feito depois da resposta. Se a gravação falhar, a requisição não é afetada e o erro aparece no log do backend.
+
+A tabela tem RLS ligado e nenhuma política: só o backend grava e lê. Para consultar, use o SQL Editor:
+
+```sql
+select criado_em, email, role, metodo, rota, status
+from public.auditoria_acessos
+order by criado_em desc
+limit 50;
+```
+
+Os logins em si (entrada, saída, senha errada) são registrados pelo próprio Supabase, em Authentication > Logs.
+
+A tabela guarda e-mail e IP, que são dados pessoais. Ainda não há prazo de retenção definido.
+
 ## Pendências
 
 - As rotas de leitura de indicadores exigem login, mas nenhuma usa `@Roles` ainda: qualquer usuário autenticado lê tudo. As restrições entram junto com as rotas de gestão de usuários e de importação de dados.
@@ -219,4 +246,4 @@ Esconder no frontend é só conveniência de interface. Quem barra de verdade é
 - Não há filtro por unidade para o `VISUALIZADOR_UNIDADE`. A unidade já chega no token, mas os indicadores no banco são municipais, sem coluna de unidade. Depende de a carga de dados passar a vir separada por UBS.
 - O RLS bloqueia todo acesso direto ao banco, mas não há política por unidade. Se algum dia o frontend for ler o banco direto, será preciso criar políticas de leitura.
 - Não há recuperação de senha pela tela, nem tela de gestão de usuários para o `ADMIN`.
-- Não há registro de auditoria de acessos.
+- A auditoria não tem prazo de retenção nem tela de consulta.
